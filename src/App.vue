@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue/offline'
 import { defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
@@ -17,6 +18,7 @@ import LoadingCover from './components/LoadingCover.vue'
 import Provider from './components/Provider.vue'
 
 const appStore = useAppStore()
+const route = useRoute()
 useVisitorPageAudit()
 useThemeSettingsHistoryRecorder()
 
@@ -129,7 +131,7 @@ onUnmounted(() => {
           </div>
           <div
             class="mx-auto"
-            :class="appStore.opsDashboardEnabled ? 'max-w-[1712px]' : 'max-w-[1280px]'"
+            :class="route.name === 'coverage-map' ? 'max-w-none' : (appStore.opsDashboardEnabled ? 'max-w-[1712px]' : 'max-w-[1280px]')"
           >
             <RouterView v-slot="{ Component }">
               <Transition

@@ -45,9 +45,9 @@
 | 改动               | 文件                                                                                   | 说明                                                                                      |
 | ------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | 整片点亮的覆盖地图 | [`src/components/NodeCoverageMap.vue`](src/components/NodeCoverageMap.vue)             | 按国家轮廓填充发光，不是光点；在线率连续渐变、扫描式点亮、悬停/点击交互                   |
-| 地图弹窗           | [`src/components/CoverageMapDialog.vue`](src/components/CoverageMapDialog.vue)         | 复用 `AppDialog`，异步加载，宽 `min(96vw, 84rem)`                                         |
-| 工具栏入口         | [`src/components/Header.vue`](src/components/Header.vue)                               | 首页顶部新增 🌐「点亮地图」按钮，点击国家后跳转到该地区节点详情                           |
-| 国家轮廓数据       | [`public/images/world/countries.paths.json`](public/images/world/countries.paths.json) | 216 个国家 / 126 KB，只在弹窗打开时加载                                                   |
+| 地图页面           | [`src/views/CoverageMapView.vue`](src/views/CoverageMapView.vue)                       | 独立路由 `/map`，整页显示，不再用弹窗盖在首页上                                           |
+| 工具栏入口         | [`src/components/Header.vue`](src/components/Header.vue)                               | 首页顶部 🌐「点亮地图」按钮跳到独立页面 `/map`                                            |
+| 国家轮廓数据       | [`public/images/world/countries.paths.json`](public/images/world/countries.paths.json) | 216 个国家 / 126 KB，只在地图页面加载时请求                                               |
 | 本地 Mock 后端     | [`mock/server.mjs`](mock/server.mjs)                                                   | 8 台模拟节点，纯 Node 内置模块，不依赖 Komari 服务端                                      |
 | 开发服务器稳定性   | [`vite.config.ts`](vite.config.ts)                                                     | 忽略编辑器原子写入产生的 `.*.tmpdir` 临时目录，避免 Windows 上 `EBUSY` 让 dev server 退出 |
 | 上游完整文档       | [`UPSTREAM-README.md`](UPSTREAM-README.md)                                             | 原版 README（顶部附来源说明），便于查阅全部功能细节                                       |
@@ -55,10 +55,10 @@
 ## 点亮地图怎么用
 
 1. 打开首页，点击右上角工具栏的 🌐 **点亮地图**。
-2. 弹窗里是一张夜景地球底图：**有节点的国家整片被点亮**，其余国家只留淡灰骨架轮廓作对比。
+2. 页面里是一张夜景地球底图：**有节点的国家整片被点亮**，其余国家只留淡灰骨架轮廓作对比。
 3. 颜色按该国家的在线率连续变化：**深青 = 全部在线 → 琥珀 = 部分掉线 → 玫红 = 全部离线**。
 4. 打开时从赤道向两极依次扫亮（约 1.4 秒），`prefers-reduced-motion` 下直接显示终态。
-5. 悬停光点/右侧 `REGIONS` 列表看地区在线数；**点击国家**会直接跳到该地区的节点详情页；信息卡里也有「打开该地区节点」按钮。
+5. 悬停看简要 VPS 名字；**点击国家**展开该国家的 VPS 下拉列表（每台显示在线/离线状态）；点列表里某一台才跳到它的详情页。
 6. 港澳节点会点亮**整个中国轮廓**（`HK` / `MO` → `CN` 映射），标签仍保留原地区名。
 
 顶部统计条显示在线 / 离线 / 国家数 / 大洲覆盖率，底栏显示在线率与总节点数。
@@ -72,7 +72,7 @@
 - **港澳并入中国**：`REGION_COUNTRY_ALIAS = { HK: 'CN', MO: 'CN' }`，按国家合并在线/离线台数后再上色。
 - **在线率 → 颜色**：`ratePalette(rate)` 沿 HSL 色相连续插值 `187° → 45° → 350°`，填充透明度 + 共用高光渐变 + 外发光滤镜叠出「发光」质感，不是离散三档。
 - **扫描点亮**：每片按聚合中心纬度算 `|lat| / 90 × 1400ms` 的动画延迟，赤道先亮、高纬后亮。
-- **点击跳转**：`NodeCoverageMap → CoverageMapDialog → Header` 三级事件，最终 `router.push({ name: 'instance-detail', params: { id } })`，取该地区第一台节点的 UUID。
+- **点击跳转**：`NodeCoverageMap` 里点 VPS 行 emit `openVps(uuid)`，`CoverageMapView` 收到后 `router.push({ name: 'instance-detail', params: { id } })`。
 - **底图**：沿用仓库已有的 [`public/images/earth/earth-night.jpg`](public/images/earth/earth-night.jpg) 夜景贴图，压暗后叠暗角与经纬网格。
 
 ## Transit 原本是什么
@@ -125,7 +125,7 @@ dist/
 1. 登录 Komari 管理后台 → **主题管理** → 上传上面生成的 `komari-theme-Transit-build-*.zip`（不要上传 GitHub 自动生成的源码压缩包）。
 2. 启用短名称为 `Transit` 的主题。
 3. 在主题设置里选主题模式、节点卡密度、默认观测面板与三网地区。
-4. 强制刷新浏览器。首页工具栏就会出现 🌐「点亮地图」。
+4. 强制刷新浏览器。首页工具栏的 🌐「点亮地图」会跳到独立页面 `/map`。
 
 主题短名称仍是 `Transit`，与上游同短名称的托管设置兼容；升级前建议保留上一版 zip，方便随时回滚。发布自己的版本前，记得把 [`komari-theme.json`](komari-theme.json) 里的 `url` / `author` 改成你的仓库信息。
 
@@ -180,8 +180,8 @@ bun run audit:release   # 发布结构门禁
 ├── src/
 │   ├── components/
 │   │   ├── NodeCoverageMap.vue       # 点亮地图本体（本分支新增）
-│   │   ├── CoverageMapDialog.vue     # 地图弹窗（本分支新增）
-│   │   └── Header.vue                # 工具栏入口与跳转（本分支修改）
+│   ├── views/CoverageMapView.vue     # 独立地图页面 /map（本分支新增）
+│   │   └── Header.vue                # 工具栏入口：跳转 /map（本分支修改）
 │   ├── composables/                  # 区域聚合等响应式逻辑
 │   ├── stores/ · utils/ · services/  # 状态、请求与业务层
 │   └── AGENTS.md                     # 源码树开发约定
@@ -212,7 +212,7 @@ git fetch upstream
 git merge upstream/main          # 或 git rebase upstream/main
 ```
 
-合并时重点看这几个文件：`src/components/Header.vue`（工具栏按钮）、`vite.config.ts`（watch 忽略）、以及 `public/images/` 下的资源契约。
+合并时重点看这几个文件：`src/components/Header.vue`（工具栏按钮）、`src/router/index.ts`（`/map` 路由）、`src/App.vue`（地图页全宽）、`vite.config.ts`（watch 忽略）、以及 `public/images/` 下的资源契约。
 
 ## 文档导航
 

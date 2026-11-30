@@ -13,6 +13,11 @@ const router = createRouter({
       name: 'instance-detail',
       component: () => import('@/views/InstanceDetail.vue'),
     },
+    {
+      path: '/map',
+      name: 'coverage-map',
+      component: () => import('@/views/CoverageMapView.vue'),
+    },
   ],
 })
 

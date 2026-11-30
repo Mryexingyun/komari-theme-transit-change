@@ -10,7 +10,6 @@ import { useAppStore } from '@/stores/app'
 
 const VisitorInfo = defineAsyncComponent(() => import('@/components/VisitorInfo.vue'))
 const WallpaperManagerDialog = defineAsyncComponent(() => import('@/components/WallpaperManagerDialog.vue'))
-const CoverageMapDialog = defineAsyncComponent(() => import('@/components/CoverageMapDialog.vue'))
 
 const router = useRouter()
 const appStore = useAppStore()
@@ -20,7 +19,6 @@ const isScrolled = inject<ReturnType<typeof ref<boolean>>>('isScrolled', ref(fal
 
 const siteFavicon = ref('/favicon.ico')
 const wallpaperDialogOpen = ref(false)
-const coverageMapOpen = ref(false)
 
 const actionButtons = computed(() => {
   const themeTitleMap = {
@@ -54,11 +52,21 @@ const actionButtons = computed(() => {
     action: 'openWallpaper',
   })
 
-  buttons.push({
-    title: '点亮地图',
-    icon: 'tabler:world',
-    action: 'openCoverageMap',
-  })
+  // 点亮地图是独立页面，不再用弹窗盖在首页上；地图页里这个位置换成返回首页。
+  if (router.currentRoute.value.name === 'coverage-map') {
+    buttons.push({
+      title: '返回首页',
+      icon: 'tabler:arrow-left',
+      action: 'goHome',
+    })
+  }
+  else {
+    buttons.push({
+      title: '点亮地图',
+      icon: 'tabler:world',
+      action: 'openCoverageMap',
+    })
+  }
 
   buttons.push({
     title: `${themeTitleMap[appStore.themeMode]}（点击切换）`,
@@ -92,7 +100,15 @@ function handleButtonClick(action: string) {
       wallpaperDialogOpen.value = true
       break
     case 'openCoverageMap':
-      coverageMapOpen.value = true
+      void recordVisitorEvent({
+        event: 'coverage_map_open',
+        path: router.currentRoute.value.path,
+        route: String(router.currentRoute.value.name ?? ''),
+      })
+      void router.push({ name: 'coverage-map' })
+      break
+    case 'goHome':
+      void router.push({ name: 'home' })
       break
     case 'toggleHomeTools':
       appStore.homeAdvancedToolsVisible = !appStore.homeAdvancedToolsVisible
@@ -108,31 +124,12 @@ function handleButtonClick(action: string) {
 }
 
 const sitename = computed(() => appStore.publicSettings?.sitename || 'Komari Monitor')
-
-/** 点亮地图里点了某个国家：关掉弹窗，直接进该地区的节点详情。 */
-function openRegionNode(uuid: string, code: string) {
-  if (!uuid)
-    return
-  coverageMapOpen.value = false
-  void recordVisitorEvent({
-    event: 'coverage_region_open',
-    path: router.currentRoute.value.path,
-    route: String(router.currentRoute.value.name ?? ''),
-    target: code,
-  })
-  void router.push({ name: 'instance-detail', params: { id: uuid } })
-}
 </script>
 
 <template>
   <!-- 访客 IP 组件，全局悬浮 -->
   <VisitorInfo v-if="!appStore.loading && appStore.visitorInfoEnabled" />
   <WallpaperManagerDialog v-if="wallpaperDialogOpen" v-model:open="wallpaperDialogOpen" />
-  <CoverageMapDialog
-    v-if="coverageMapOpen"
-    v-model:open="coverageMapOpen"
-    @open-region="openRegionNode"
-  />
 
   <header
     class="site-header transition-all duration-200 top-0 sticky z-10 border-b border-transparent"

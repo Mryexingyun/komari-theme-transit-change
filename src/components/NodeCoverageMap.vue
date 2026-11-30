@@ -11,8 +11,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  /** 点了某个地区：交给上层决定开哪台节点。 */
-  openRegion: [uuid: string, code: string]
+  /** 下拉列表里点了某台 VPS：交给上层路由跳详情页。 */
+  openVps: [uuid: string]
 }>()
 
 /**
@@ -22,11 +22,14 @@ const emit = defineEmits<{
  * （`public/images/world/countries.paths.json`，等距矩形 74°N ~ 50°S，126 KB），
  * 运行时零地理库依赖；哪些国家点亮由 `useNodeGeoClusters` 的区域代码决定。
  *
- * 布局按「组件自身宽度」做容器查询适配（弹窗宽度才是真实约束）：
- * >=900px 右侧 REGIONS 侧栏；<900px 改底部横向地区条；<700px 地图按 2:1 完整显示。
+ * 交互：悬停看简要 VPS 名字，点击国家展开该国家的 VPS 下拉列表，
+ * 列表里点某台 VPS 才跳详情页。布局按「组件自身宽度」做容器查询适配。
  */
 
-const WORLD_PATHS_URL = '/images/world/countries.paths.json'
+const WORLD_PATHS_URLS = [
+  '/images/world/countries.paths.json',
+  `${import.meta.env.BASE_URL}images/world/countries.paths.json`,
+]
 const MAP_WIDTH = 1440
 const MAP_HEIGHT = 720
 const NORTH = 74
@@ -36,17 +39,17 @@ const SCAN_DURATION_MS = 1400
 const TOOLTIP_WIDTH = 232
 const TOOLTIP_HEIGHT = 176
 
-const LEGEND_FILTERS = [
-  { key: 'all', label: '全部' },
-  { key: 'online', label: '在线' },
-  { key: 'offline', label: '离线' },
-] as const
-
 /** 地区代码 → 国家代码：港澳并进中国，让整个中国轮廓一起亮。 */
 const REGION_COUNTRY_ALIAS: Record<string, string> = {
   HK: 'CN',
   MO: 'CN',
 }
+
+const LEGEND_FILTERS = [
+  { key: 'all', label: '全部' },
+  { key: 'online', label: '在线' },
+  { key: 'offline', label: '离线' },
+] as const
 
 interface RegionNode {
   uuid: string
@@ -96,6 +99,7 @@ const { displayNodes, regionClusters, totalServers, onlineServers, offlineServer
 const hoveredId = ref('')
 const hoveredCountryCode = ref('')
 const pinnedId = ref('')
+const expandedCountryCode = ref('')
 const world = ref<WorldPaths | null>(null)
 const loadFailed = ref(false)
 const canHover = ref(true)
@@ -106,15 +110,19 @@ const pointer = ref({ x: 16, y: 16 })
 
 onMounted(async () => {
   canHover.value = window.matchMedia('(hover: hover) and (pointer: fine)').matches
-  try {
-    const response = await fetch(WORLD_PATHS_URL)
-    if (!response.ok)
-      throw new Error(`HTTP ${response.status}`)
-    world.value = await response.json() as WorldPaths
+  for (const url of [...new Set(WORLD_PATHS_URLS)]) {
+    try {
+      const response = await fetch(url)
+      if (!response.ok)
+        continue
+      world.value = await response.json() as WorldPaths
+      return
+    }
+    catch {
+      // 换下一个候选地址；都失败才标记降级。
+    }
   }
-  catch {
-    loadFailed.value = true
-  }
+  loadFailed.value = true
 })
 
 const onlineRate = computed(() => {
@@ -145,7 +153,7 @@ function project(coord: [number, number]) {
   }
 }
 
-/** 按国家聚合节点，hover / 信息卡 / 跳转都从这里取名字和 UUID。 */
+/** 按国家聚合节点，hover / 下拉列表 / 跳转都从这里取名字和 UUID。 */
 const nodesByCountry = computed(() => {
   const map = new Map<string, RegionNode[]>()
   for (const node of displayNodes.value) {
@@ -239,7 +247,6 @@ const litCountries = computed<LitCountry[]>(() => {
       color: palette.color,
       edge: palette.edge,
       halo: palette.halo,
-      // 赤道先亮、越靠近两极越晚：像一次从中间扫出去的扫描。
       scanDelayMs: Math.round((Math.abs(centerLat) / 90) * SCAN_DURATION_MS),
       regionIds: entry.regionIds.join(','),
     })
@@ -300,14 +307,27 @@ const legendRegions = computed(() => litRegions.value.filter((region) => {
 }))
 
 /** 跟随鼠标的浮层：显示该地区下每台 VPS 的名字与在线状态。 */
-const tooltipVisible = computed(() => canHover.value && hoveredCountryCode.value !== '')
-const tooltipRegions = computed(() => litRegions.value.filter(region => region.countryCode === hoveredCountryCode.value))
-const tooltipTitle = computed(() => tooltipRegions.value.map(region => region.label).join(' / ') || hoveredCountryCode.value)
+const tooltipVisible = computed(() => canHover.value && hoveredCountryCode.value !== '' && !expandedCountryCode.value)
+const tooltipTitle = computed(() => litRegions.value.filter(region => region.countryCode === hoveredCountryCode.value).map(region => region.label).join(' / ') || hoveredCountryCode.value)
 const tooltipNodes = computed(() => nodesByCountry.value.get(hoveredCountryCode.value) ?? [])
 const tooltipOnline = computed(() => tooltipNodes.value.filter(node => node.online).length)
 
-/** 左下角固定信息卡（触屏点击 / 侧栏悬停 / 固定）也列出 VPS 名字。 */
-const cardNodes = computed(() => activeRegion.value ? (nodesByCountry.value.get(activeRegion.value.countryCode) ?? []) : [])
+/** 点击国家后展开的下拉列表：一台 VPS 一行，点行跳详情。 */
+const expandedCountry = computed(() => {
+  const code = expandedCountryCode.value
+  if (!code)
+    return null
+  const nodes = nodesByCountry.value.get(code) ?? []
+  const regions = litRegions.value.filter(region => region.countryCode === code)
+  const online = nodes.filter(node => node.online).length
+  return {
+    code,
+    title: regions.map(region => region.label).join(' / ') || code,
+    nodes,
+    online,
+    offline: nodes.length - online,
+  }
+})
 
 function updatePointer(event: MouseEvent) {
   const host = mapHost.value
@@ -342,13 +362,26 @@ function leaveRegion() {
   hoveredId.value = ''
 }
 
-function selectRegion(region: LitRegion) {
-  pinnedId.value = pinnedId.value === region.id ? '' : region.id
+/** 单击国家 / 地区 / 侧栏项：展开该国家的 VPS 下拉列表（再点一次收起）。 */
+function expandCountry(code: string) {
+  expandedCountryCode.value = expandedCountryCode.value === code ? '' : code
+  const first = litRegions.value.find(region => region.countryCode === code)
+  pinnedId.value = expandedCountryCode.value ? (first?.id ?? '') : ''
+  hoveredCountryCode.value = ''
 }
 
-function openRegion(region: LitRegion) {
-  if (region.uuid)
-    emit('openRegion', region.uuid, region.code)
+function expandRegion(region: LitRegion) {
+  expandCountry(region.countryCode)
+}
+
+function closeDropdown() {
+  expandedCountryCode.value = ''
+  pinnedId.value = ''
+}
+
+function openVps(uuid: string) {
+  if (uuid)
+    emit('openVps', uuid)
 }
 
 function firstRegionOf(country: LitCountry) {
@@ -356,19 +389,10 @@ function firstRegionOf(country: LitCountry) {
   return litRegions.value.find(region => ids.includes(region.id)) ?? null
 }
 
-/**
- * 桌面端：悬停显示跟随浮层，单击仍按上一版行为直接打开该地区节点。
- * 触屏端：没有 hover，单击先固定信息卡（列出 VPS 名字），再由卡片上的按钮跳转。
- */
 function activateCountry(country: LitCountry) {
   const region = firstRegionOf(country)
-  if (!region)
-    return
-  if (!canHover.value) {
-    pinnedId.value = region.id
-    return
-  }
-  openRegion(region)
+  if (region)
+    expandCountry(country.code)
 }
 
 function regionLabelForCountry(country: LitCountry) {
@@ -444,7 +468,7 @@ function legendNodeNames(region: LitRegion) {
               v-for="country in litCountries"
               :key="`lit-${country.code}`"
               class="coverage-shape"
-              :class="[activeRegion && country.regionIds.split(',').includes(activeRegion.id) && 'is-active', hoveredCountryCode === country.code && 'is-hovered']"
+              :class="[activeRegion && country.regionIds.split(',').includes(activeRegion.id) && 'is-active', hoveredCountryCode === country.code && 'is-hovered', expandedCountryCode === country.code && 'is-expanded']"
               :style="{
                 '--lit-color': country.color,
                 '--lit-edge': country.edge,
@@ -453,7 +477,7 @@ function legendNodeNames(region: LitRegion) {
               }"
               role="button"
               tabindex="0"
-              :aria-label="`${regionLabelForCountry(country)}：${country.onlineServers} 在线，${country.servers - country.onlineServers} 离线`"
+              :aria-label="`${regionLabelForCountry(country)}：${country.onlineServers} 在线，${country.servers - country.onlineServers} 离线，点击展开 VPS 列表`"
               @mouseenter="enterCountry(country.code, $event)"
               @mousemove="moveTooltip"
               @mouseleave="leaveTooltip"
@@ -471,7 +495,7 @@ function legendNodeNames(region: LitRegion) {
               v-for="region in fallbackRegions"
               :key="`dot-${region.id}`"
               class="coverage-shape is-dot"
-              :class="activeRegion?.id === region.id && 'is-active'"
+              :class="[activeRegion?.id === region.id && 'is-active', expandedCountryCode === region.countryCode && 'is-expanded']"
               :style="{
                 '--lit-color': ratePalette(region.rate).color,
                 '--lit-edge': ratePalette(region.rate).edge,
@@ -480,11 +504,11 @@ function legendNodeNames(region: LitRegion) {
               }"
               role="button"
               tabindex="0"
-              :aria-label="`${region.label}：${region.onlineServers} 在线，${region.offlineServers} 离线`"
+              :aria-label="`${region.label}：${region.onlineServers} 在线，${region.offlineServers} 离线，点击展开 VPS 列表`"
               @mouseenter="enterRegion(region)"
               @mouseleave="leaveRegion"
-              @click="selectRegion(region)"
-              @keydown.enter.prevent="selectRegion(region)"
+              @click="expandRegion(region)"
+              @keydown.enter.prevent="expandRegion(region)"
             >
               <circle :cx="region.x" :cy="region.y" r="20" class="shape-halo" filter="url(#lit-halo)" />
               <circle :cx="region.x" :cy="region.y" r="13" class="shape-fill" />
@@ -499,8 +523,7 @@ function legendNodeNames(region: LitRegion) {
               :class="activeRegion?.id === region.id && 'is-active'"
               @mouseenter="enterRegion(region)"
               @mouseleave="leaveRegion"
-              @click="selectRegion(region)"
-              @dblclick="openRegion(region)"
+              @click="expandRegion(region)"
             >
               <circle :cx="region.x" :cy="region.y" r="5.4" class="pin-halo" />
               <circle :cx="region.x" :cy="region.y" r="2.6" class="pin-core" />
@@ -526,7 +549,7 @@ function legendNodeNames(region: LitRegion) {
               <span class="coverage-dot is-offline" />
               {{ offlineServers }} 离线
             </span>
-            <span class="coverage-chip is-optional">{{ litCountries.length }} 个国家/地区</span>
+            <span class="coverage-chip is-optional">{{ litRegions.length }} 个地区</span>
             <span class="coverage-chip is-optional">{{ coverageRate }}% 覆盖</span>
             <span v-if="loadFailed" class="coverage-chip border-amber-400/40 text-amber-200">
               轮廓数据未加载，已退回圆片显示
@@ -560,38 +583,49 @@ function legendNodeNames(region: LitRegion) {
             </ul>
           </div>
 
-          <!-- 固定信息卡：触屏点击、侧栏悬停或固定时显示 -->
-          <div
-            v-if="activeRegion"
-            class="coverage-card absolute bottom-3 left-3 max-w-[15rem] rounded-xl border border-white/20 bg-slate-950/88 px-3 py-2 text-xs text-slate-100 shadow-xl backdrop-blur-md sm:bottom-4 sm:left-4"
-          >
-            <div class="flex items-center gap-1.5 font-semibold">
-              <img v-if="activeRegion.code" :src="`/images/flags/${activeRegion.code}.svg`" :alt="activeRegion.code" class="size-3.5 rounded-[2px] object-cover">
-              {{ activeRegion.label }}
+          <!-- 点击国家后展开的 VPS 下拉列表：每台一行，点行查看详细信息 -->
+          <div v-if="expandedCountry" class="coverage-dropdown absolute right-3 top-12 z-30 w-[min(18rem,calc(100%-1.5rem))] rounded-xl border border-cyan-300/25 bg-slate-950/95 text-slate-100 shadow-2xl backdrop-blur-md">
+            <div class="flex items-center gap-1.5 border-b border-white/10 px-3 py-2">
+              <Icon icon="tabler:server" width="14" height="14" class="text-cyan-300" />
+              <span class="min-w-0 flex-1 truncate text-xs font-semibold">{{ expandedCountry.title }}</span>
+              <span class="shrink-0 text-[10px] text-slate-400">{{ expandedCountry.nodes.length }} 台</span>
+              <button
+                type="button"
+                class="shrink-0 rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+                aria-label="收起 VPS 列表"
+                @click="closeDropdown"
+              >
+                <Icon icon="tabler:x" width="13" height="13" />
+              </button>
             </div>
-            <div class="mt-1 flex items-center gap-2 text-[11px] text-slate-300">
-              <span class="text-emerald-300">{{ activeRegion.onlineServers }} 在线</span>
-              <span v-if="activeRegion.offlineServers > 0" class="text-rose-300">{{ activeRegion.offlineServers }} 离线</span>
-              <span>{{ activeRegion.servers }} 台</span>
+            <div class="flex items-center gap-2 px-3 py-1.5 text-[11px]">
+              <span class="text-emerald-300">{{ expandedCountry.online }} 在线</span>
+              <span v-if="expandedCountry.offline > 0" class="text-rose-300">{{ expandedCountry.offline }} 离线</span>
+              <span class="ml-auto text-slate-400">点击节点查看详情</span>
             </div>
-            <ul v-if="cardNodes.length" class="mt-1.5 space-y-0.5 border-t border-white/10 pt-1.5">
-              <li v-for="node in cardNodes.slice(0, 5)" :key="node.uuid" class="flex items-center gap-1.5 text-[11px]">
-                <span class="size-1.5 shrink-0 rounded-full" :class="node.online ? 'bg-emerald-400' : 'bg-rose-400'" />
-                <span class="truncate">{{ node.name }}</span>
-              </li>
-              <li v-if="cardNodes.length > 5" class="text-[10px] text-slate-400">
-                还有 {{ cardNodes.length - 5 }} 台…
+            <ul v-if="expandedCountry.nodes.length" class="dropdown-scroll max-h-56 space-y-0.5 overflow-y-auto border-t border-white/10 px-2 py-1.5">
+              <li v-for="node in expandedCountry.nodes" :key="node.uuid">
+                <button
+                  type="button"
+                  class="vps-row"
+                  :aria-label="`查看 ${node.name} 详细信息`"
+                  @click="openVps(node.uuid)"
+                >
+                  <span class="size-2 shrink-0 rounded-full" :class="node.online ? 'bg-emerald-400 shadow-[0_0_6px_rgb(52_211_153/0.9)]' : 'bg-rose-400 shadow-[0_0_6px_rgb(251_113_133/0.8)]'" />
+                  <span class="min-w-0 flex-1 text-left">
+                    <span class="block truncate text-[11px] font-semibold">{{ node.name }}</span>
+                    <span v-if="node.group" class="block truncate text-[10px] text-slate-400">{{ node.group }}</span>
+                  </span>
+                  <span class="shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold" :class="node.online ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'">
+                    {{ node.online ? '在线' : '离线' }}
+                  </span>
+                  <Icon icon="tabler:chevron-left" width="12" height="12" class="shrink-0 rotate-180 text-slate-400" />
+                </button>
               </li>
             </ul>
-            <button
-              v-if="activeRegion.uuid"
-              type="button"
-              class="mt-1.5 inline-flex items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-500/10 px-2 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/20"
-              @click="openRegion(activeRegion)"
-            >
-              <Icon icon="tabler:arrow-right" width="12" height="12" />
-              打开该地区节点
-            </button>
+            <p v-else class="px-3 py-3 text-center text-[11px] text-slate-400">
+              该地区暂无节点
+            </p>
           </div>
         </div>
 
@@ -606,7 +640,7 @@ function legendNodeNames(region: LitRegion) {
               :aria-label="legendCollapsed ? '展开地区列表' : '收起地区列表'"
               @click="legendCollapsed = !legendCollapsed"
             >
-              <Icon icon="tabler:arrow-right" width="13" height="13" :class="legendCollapsed ? '' : 'rotate-180'" />
+              <Icon icon="tabler:arrow-left" width="13" height="13" :class="legendCollapsed ? '' : 'rotate-180'" />
             </button>
           </div>
           <template v-if="!legendCollapsed">
@@ -631,8 +665,7 @@ function legendNodeNames(region: LitRegion) {
                 :class="[pinnedId === region.id && 'is-active', hoveredId === region.id && 'is-hovered']"
                 :style="{ '--legend-color': ratePalette(region.rate).color }"
                 :title="legendNodeNames(region)"
-                @click="selectRegion(region)"
-                @dblclick="openRegion(region)"
+                @click="expandRegion(region)"
                 @mouseenter="enterRegion(region)"
                 @mouseleave="leaveRegion"
               >
@@ -670,10 +703,10 @@ function legendNodeNames(region: LitRegion) {
             :key="`strip-${region.id}`"
             type="button"
             class="coverage-legend-item shrink-0"
-            :class="[pinnedId === region.id && 'is-active']"
+            :class="pinnedId === region.id && 'is-active'"
             :style="{ '--legend-color': ratePalette(region.rate).color }"
             :title="legendNodeNames(region)"
-            @click="selectRegion(region)"
+            @click="expandRegion(region)"
           >
             <span class="coverage-legend-dot" />
             <span class="whitespace-nowrap">{{ region.label }}</span>
@@ -685,7 +718,7 @@ function legendNodeNames(region: LitRegion) {
 
     <div class="footer-bar flex shrink-0 flex-wrap items-center justify-between gap-1 border-t border-white/10 px-3 py-1.5 text-[11px] text-slate-300/80 sm:px-4 sm:py-2">
       <span>在线率 {{ onlineRate }}% · 共 {{ totalServers }} 台节点</span>
-      <span class="footer-hint text-slate-400/70">悬停看 VPS · 点击国家打开节点 · {{ appStore.lang === 'zh-CN' ? '轮廓：world-atlas 50m' : 'borders: world-atlas 50m' }}</span>
+      <span class="footer-hint text-slate-400/70">悬停看 VPS · 点击国家展开列表 · 点节点看详情 · {{ appStore.lang === 'zh-CN' ? '轮廓：world-atlas 50m' : 'borders: world-atlas 50m' }}</span>
     </div>
   </div>
 </template>
@@ -749,18 +782,21 @@ function legendNodeNames(region: LitRegion) {
 }
 
 .coverage-shape.is-hovered .shape-fill,
-.coverage-shape.is-active .shape-fill {
+.coverage-shape.is-active .shape-fill,
+.coverage-shape.is-expanded .shape-fill {
   fill-opacity: 0.62;
 }
 
 .coverage-shape.is-hovered .shape-edge,
-.coverage-shape.is-active .shape-edge {
+.coverage-shape.is-active .shape-edge,
+.coverage-shape.is-expanded .shape-edge {
   stroke-width: 2.4;
   stroke: rgb(255 255 255 / 0.95);
 }
 
 .coverage-shape.is-hovered .shape-halo,
-.coverage-shape.is-active .shape-halo {
+.coverage-shape.is-active .shape-halo,
+.coverage-shape.is-expanded .shape-halo {
   stroke-width: 10;
   stroke-opacity: 0.8;
 }
@@ -837,6 +873,34 @@ function legendNodeNames(region: LitRegion) {
   box-shadow: 0 0 8px rgb(251 113 133 / 0.8);
 }
 
+.coverage-dropdown {
+  animation: dropdown-in 0.2s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+.vps-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.45rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  padding: 0.3rem 0.4rem;
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease;
+}
+
+.vps-row:hover {
+  border-color: rgb(34 211 238 / 0.5);
+  background: rgb(8 47 73 / 0.7);
+}
+
+.dropdown-scroll,
+.legend-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(148 163 184 / 0.35) transparent;
+}
+
 .coverage-legend-item {
   display: flex;
   width: 100%;
@@ -897,11 +961,6 @@ function legendNodeNames(region: LitRegion) {
   color: rgb(165 243 252);
 }
 
-.legend-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgb(148 163 184 / 0.35) transparent;
-}
-
 .legend-aside {
   display: flex;
 }
@@ -914,7 +973,7 @@ function legendNodeNames(region: LitRegion) {
   display: none;
 }
 
-/* 宽度由弹窗决定，不依赖浏览器视口：平板与手机都保留地区列表 */
+/* 宽度由组件自身决定，不依赖浏览器视口 */
 @container (max-width: 899px) {
   .legend-aside {
     display: none;
@@ -925,10 +984,11 @@ function legendNodeNames(region: LitRegion) {
   }
 }
 
-/* 窄屏：地图按 2:1 完整显示，不再裁掉美洲和日本 */
+/* 窄屏：地图按 2:1 完整显示，下拉列表改到底部避免挡住地图 */
 @container (max-width: 699px) {
   .map-host {
     flex: none;
+    align-self: flex-start;
     min-height: 11rem;
     aspect-ratio: 2 / 1;
   }
@@ -942,9 +1002,13 @@ function legendNodeNames(region: LitRegion) {
     display: none;
   }
 
-  .coverage-card {
-    max-width: min(15rem, calc(100% - 1.5rem));
-    font-size: 11px;
+  .coverage-dropdown {
+    position: fixed;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    left: 0.75rem;
+    top: auto;
+    width: auto;
   }
 
   .footer-hint {
@@ -973,8 +1037,21 @@ function legendNodeNames(region: LitRegion) {
   }
 }
 
+@keyframes dropdown-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .coverage-shape {
+  .coverage-shape,
+  .coverage-dropdown {
     animation: none;
   }
 
