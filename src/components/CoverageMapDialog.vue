@@ -21,7 +21,7 @@ const emit = defineEmits<{
     content-class="max-w-[min(96vw,84rem)]"
     @update:open="emit('update:open', $event)"
   >
-    <div class="h-[min(70vh,44rem)] min-h-72">
+    <div class="min-h-[19rem] sm:h-[min(70vh,44rem)]">
       <NodeCoverageMap @open-region="(uuid: string, code: string) => emit('openRegion', uuid, code)" />
     </div>
   </AppDialog>
